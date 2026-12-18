@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Creates a virtual environment, installs the connector, and starts snowqd if needed.
-# Idempotent: does nothing if the daemon already responds (no extra browser prompts).
-# The virtual environment, socket, and logs live alongside this file.
 set -euo pipefail
 
 D="$(cd "$(dirname "$0")" && pwd)"

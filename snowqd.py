@@ -73,13 +73,11 @@ def run_sql(sql):
                 finally:
                     cur.close()
             except snowflake.connector.errors.ProgrammingError as e:
-                # SQL error (compilation, invalid column): return immediately, without reconnecting.
                 return {"ok": False, "error": str(e)}
             except (
                 snowflake.connector.errors.OperationalError,
                 snowflake.connector.errors.InterfaceError,
             ) as e:
-                # Connection error / expired token: retry once (cached token, no browser prompt).
                 if attempt == 1:
                     log(f"reconnect after: {e}")
                     try:
@@ -115,7 +113,6 @@ def main():
         except BlockingIOError:
             sys.exit("snowqd is already running — refusing to start a second process")
 
-        # Older versions do not use the lock: do not disconnect their clients.
         if os.path.exists(SOCK):
             with socket.socket(socket.AF_UNIX) as probe:
                 probe.settimeout(1)
@@ -134,7 +131,7 @@ def main():
             if os.path.exists(SOCK):
                 os.unlink(SOCK)
             log("starting — authenticating (externalbrowser)…")
-            get_conn()  # Prompt NOW, once; then keep-alive + cached token.
+            get_conn()
             with Server(SOCK, Handler) as srv:
                 os.chmod(SOCK, 0o600)
                 log(f"listening on {SOCK}")
