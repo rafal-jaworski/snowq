@@ -1,31 +1,44 @@
 #!/usr/bin/env bash
-# Tworzy venv + instaluje connector (raz) i startuje snowqd, jeśli nie działa.
-# Idempotentne: jeśli daemon już odpowiada, nic nie robi (zero kolejnych popupów).
-# Wszystko (venv, socket, logi) leży obok tego pliku.
+# Creates a virtual environment, installs the connector, and starts snowqd if needed.
+# Idempotent: does nothing if the daemon already responds (no extra browser prompts).
+# The virtual environment, socket, and logs live alongside this file.
 set -euo pipefail
 
 D="$(cd "$(dirname "$0")" && pwd)"
 VENV="$D/venv"
 PY="$VENV/bin/python"
 
-if [ -S "$D/snowqd.sock" ] && "$D/snowq" "SELECT 1" >/dev/null 2>&1; then
-  echo "snowqd już działa ✓"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--setup" ]; }; then
+  echo "Usage: $0 [--setup]" >&2
+  exit 2
+fi
+
+if [ "${1:-}" = "--setup" ]; then
+  [ -x "$PY" ] || { echo "creating virtual environment…"; python3 -m venv "$VENV"; }
+  "$VENV/bin/pip" install -q --disable-pip-version-check snowflake-connector-python
   exit 0
 fi
 
-[ -x "$PY" ] || { echo "tworzę venv…"; python3 -m venv "$VENV"; }
-"$VENV/bin/pip" install -q --disable-pip-version-check snowflake-connector-python
+if [ -S "$D/snowqd.sock" ] && "$D/snowq" "SELECT 1" >/dev/null 2>&1; then
+  echo "snowqd is already running ✓"
+  exit 0
+fi
 
-echo "startuję snowqd — zaloguj się w przeglądarce (raz)…"
-nohup "$PY" "$D/snowqd.py" >>"$D/snowqd.out" 2>&1 &
-echo "  pid $!"
+if [ "$(uname -s)" = "Darwin" ] && [ -f "$HOME/Library/LaunchAgents/local.snowq.snowqd.plist" ]; then
+  python3 "$D/service.py" start
+else
+  "$D/start.sh" --setup
+  echo "starting snowqd — sign in through your browser (once)…"
+  nohup "$PY" "$D/snowqd.py" >>"$D/snowqd.out" 2>&1 &
+  echo "  pid $!"
+fi
 
 for _ in $(seq 1 90); do
   if [ -S "$D/snowqd.sock" ] && "$D/snowq" "SELECT 1" >/dev/null 2>&1; then
-    echo "snowqd gotowy ✓"
+    echo "snowqd is ready ✓"
     exit 0
   fi
   sleep 2
 done
-echo "snowqd nie wstał — log: $D/snowqd.log / $D/snowqd.out" >&2
+echo "snowqd failed to start — logs: $D/snowqd.log / $D/snowqd.out" >&2
 exit 1
