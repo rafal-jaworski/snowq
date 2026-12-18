@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""snowq — klient do daemona snowqd. Wysyła SQL przez unix-socket i drukuje wynik.
-Stdlib only (bez venv). Socket szukany obok tego pliku. Użycie:
+"""snowq — a client for the snowqd daemon. Sends SQL over a Unix socket and prints results.
+Standard library only (no virtual environment). Looks for the socket alongside this file. Usage:
   snowq "SELECT 1"
-  snowq --csv "SELECT ..."            # CSV zamiast JSON
-  snowq -o out.json "SELECT ..."      # zapis do pliku
-  echo "SELECT ..." | snowq           # SQL ze stdin
+  snowq --csv "SELECT ..."            # CSV instead of JSON
+  snowq -o out.json "SELECT ..."      # write to a file
+  echo "SELECT ..." | snowq           # SQL from stdin
 """
 import csv
 import io
@@ -55,9 +55,9 @@ def main():
         i += 1
     sql = " ".join(sql_parts).strip() or sys.stdin.read().strip()
     if not sql:
-        sys.exit("snowq: brak SQL")
+        sys.exit("snowq: no SQL provided")
     if not os.path.exists(SOCK):
-        sys.exit("snowq: daemon nie działa — uruchom: ~/Projects/personal/snowq/start.sh")
+        sys.exit("snowq: daemon is not running — run: ~/Projects/personal/snowq/start.sh")
 
     s = socket.socket(socket.AF_UNIX)
     s.connect(SOCK)
@@ -76,7 +76,7 @@ def main():
     if out:
         with open(out, "w") as f:
             f.write(text + "\n")
-        sys.stderr.write(f"snowq: {len(res['rows'])} wierszy → {out}\n")
+        sys.stderr.write(f"snowq: {len(res['rows'])} rows → {out}\n")
     else:
         print(text)
 

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""snowqd — jeden długo-żyjący proces trzymający JEDNO połączenie do Snowflake.
-Loguje się raz (externalbrowser popup przy starcie), trzyma sesję żywą i obsługuje
-zapytania od klienta `snowq` przez unix-socket. Wiele klientów może dobijać
-równolegle — zapytania serializują się na jednym połączeniu (lock).
-Stan (socket/log) i venv leżą obok tego pliku."""
+"""snowqd — a long-running process that maintains ONE Snowflake connection.
+Signs in once (externalbrowser prompt at startup), keeps the session alive, and
+handles queries from the `snowq` client over a Unix socket. Multiple clients can
+connect concurrently; a lock serializes queries on the shared connection.
+Runtime state (socket/log) and the virtual environment live alongside this file."""
+import fcntl
 import json
 import os
+import signal
+import socket
 import socketserver
+import sys
 import threading
 
 import snowflake.connector
@@ -14,6 +18,7 @@ import snowflake.connector
 HOME = os.path.dirname(os.path.abspath(__file__))
 SOCK = os.path.join(HOME, "snowqd.sock")
 LOG = os.path.join(HOME, "snowqd.log")
+LOCK = os.path.join(HOME, "snowqd.lock")
 
 CONN_KW = dict(
     account=os.environ.get("SNOWQ_ACCOUNT", "rw35960-opendoor"),
@@ -68,13 +73,11 @@ def run_sql(sql):
                 finally:
                     cur.close()
             except snowflake.connector.errors.ProgrammingError as e:
-                # Błąd SQL (kompilacja, zła kolumna) — NIE reconnectuj, zwróć od razu.
                 return {"ok": False, "error": str(e)}
             except (
                 snowflake.connector.errors.OperationalError,
                 snowflake.connector.errors.InterfaceError,
             ) as e:
-                # Błąd połączenia / wygasły token — odśwież raz (token z cache, bez popupu).
                 if attempt == 1:
                     log(f"reconnect after: {e}")
                     try:
@@ -103,13 +106,41 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 
 def main():
-    if os.path.exists(SOCK):
-        os.unlink(SOCK)
-    log("starting — authenticating (externalbrowser)…")
-    get_conn()  # popup TERAZ, raz; potem keep-alive + cache tokena
-    srv = Server(SOCK, Handler)
-    log(f"listening on {SOCK}")
-    srv.serve_forever()
+    # The file stays on disk; the OS releases the lock even if the process crashes.
+    with open(LOCK, "a") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("snowqd is already running — refusing to start a second process")
+
+        if os.path.exists(SOCK):
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(1)
+                try:
+                    probe.connect(SOCK)
+                except (ConnectionRefusedError, FileNotFoundError):
+                    pass
+                else:
+                    sys.exit("snowqd is already running — stop the old process before starting the service")
+
+        def terminate(signum, frame):
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, terminate)
+        try:
+            if os.path.exists(SOCK):
+                os.unlink(SOCK)
+            log("starting — authenticating (externalbrowser)…")
+            get_conn()
+            with Server(SOCK, Handler) as srv:
+                os.chmod(SOCK, 0o600)
+                log(f"listening on {SOCK}")
+                srv.serve_forever()
+        finally:
+            if os.path.exists(SOCK):
+                os.unlink(SOCK)
+            if _conn is not None:
+                _conn.close()
 
 
 if __name__ == "__main__":

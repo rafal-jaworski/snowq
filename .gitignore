@@ -1,3 +1,6 @@
 *.out
 *.log
 /venv/
+/snowqd.sock
+/snowqd.lock
+__pycache__/
