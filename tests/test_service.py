@@ -101,7 +101,9 @@ class ServiceTests(unittest.TestCase):
     def test_reinstall_reloads_existing_job(self):
         self.run_service("install")
         self.env["SNOWQ_ROLE"] = "new_role"
-        self.run_service("install")
+        with (self.project / "snowqd.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.run_service("install")
         self.assertIn(["bootout", self.target], self.calls())
         with self.plist.open("rb") as f:
             self.assertEqual(plistlib.load(f)["EnvironmentVariables"]["SNOWQ_ROLE"], "new_role")
